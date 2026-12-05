@@ -14,8 +14,8 @@ function projectObject(){
  return {format:'gesture-lab-project',version:1,logicalWidth:LW,logicalHeight:LH,previewQuality:Q,initialPaper:cloneProject(projectInitialPaper||paper()),finalPaper:paper(),events:cloneProject(projectEvents),studio:{brush:brush(),temporal:readTemporal()}};
 }
 const validNum=(v,a,b)=>typeof v==='number'&&Number.isFinite(v)&&v>=a&&v<=b;
-function recipeOK(o,defs){return o&&typeof o==='object'&&defs.every(([key,,lo,hi])=>validNum(o[key],lo,hi));}
-function brushOK(b){return recipeOK(b,[...brushDefs,...pigmentDefs])&&['flat','round','wash','transfer','graphite'].includes(b.type)&&/^#[0-9a-f]{6}$/i.test(b.color);}
+function recipeOK(o,defs){return o&&typeof o==='object'&&defs.every(([key,,lo,hi])=>(['interaction','rewet'].includes(key)&&o[key]===undefined)||validNum(o[key],lo,hi));}
+function brushOK(b){return recipeOK(b,[...brushDefs,...pigmentDefs])&&['flat','round','wash','transfer','graphite','mix','smudge','scraper'].includes(b.type)&&/^#[0-9a-f]{6}$/i.test(b.color);}
 function paperOK(p){return recipeOK(p,paperDefs)&&validNum(p.seed,1,999999)&&Number.isInteger(p.seed);}
 function validateProject(p){
  if(p?.format!=='gesture-lab-project'||p.version!==1||p.logicalWidth!==LW||p.logicalHeight!==LH||!paperOK(p.initialPaper)||!paperOK(p.finalPaper)||!Array.isArray(p.events)||p.events.length>100000)throw Error('Progetto non valido o formato non supportato.');
@@ -31,7 +31,7 @@ function validateProject(p){
  if(points>500000||steps>100000)throw Error('Progetto troppo grande per la ricostruzione interattiva.');return p;
 }
 function setPaperControls(p){activePaperSeed=p.seed;$('paperSeed').value=p.seed;setVals(p,paperDefs);$('paperType').value=Object.hasOwn(paperProfiles,p.profile)?p.profile:'custom';}
-function setBrushControls(b){setVals(b,[...brushDefs,...pigmentDefs]);$('brushType').value=b.type;$('color').value=b.color;}
+function setBrushControls(b){setVals({...defaultBrush,...b},[...brushDefs,...pigmentDefs]);$('brushType').value=b.type;$('color').value=b.color;}
 const yieldUI=()=>new Promise(r=>setTimeout(r,0));
 async function restoreProject(input){
  if(current||waterPointer!==null||restoring||printing)throw Error('Completa l’operazione corrente.');

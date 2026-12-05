@@ -1,7 +1,7 @@
 const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), mix=(a,b,t)=>a+(b-a)*t, smooth=t=>t*t*(3-2*t);
 function hash(x,y,s){let n=Math.imul(x+12345,374761393)^Math.imul(y+6789,668265263)^Math.imul(s,1274126177);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295}
 function noise(x,y,scale,s){x/=scale;y/=scale;let ix=Math.floor(x),iy=Math.floor(y),u=smooth(x-ix),v=smooth(y-iy);return mix(mix(hash(ix,iy,s),hash(ix+1,iy,s),u),mix(hash(ix,iy+1,s),hash(ix+1,iy+1,s),u),v)}
-const brushDefs=[['size','Larghezza',2,180,76,'px'],['pressure','Pressione',1,100,55],['stiffness','Rigidità setole',0,100,58],['spread','Apertura setole',0,100,55],['tilt','Inclinazione',0,100,35],['speed','Velocità nominale',1,100,45],['load','Carica iniziale',1,100,78],['depletion','Esaurimento',0,100,48],['reserve','Riserva addizionale',0,100,0],['edgeSharpness','Nitidezza bordo',0,100,0],['stickSlip','Stick-slip',0,100,75],['bundleVariance','Differenza fra setole',0,100,65],['inertia','Inerzia elastica',0,100,45],['flyWhite','Fly White longitudinale',0,100,65]];
+const brushDefs=[['size','Larghezza',2,180,76,'px'],['pressure','Pressione',1,100,55],['stiffness','Rigidità setole',0,100,58],['spread','Apertura setole',0,100,55],['tilt','Inclinazione',0,100,35],['speed','Velocità nominale',1,100,45],['load','Carica iniziale',1,100,78],['depletion','Esaurimento',0,100,48],['reserve','Riserva addizionale',0,100,0],['edgeSharpness','Nitidezza bordo',0,100,0],['stickSlip','Stick-slip',0,100,75],['bundleVariance','Differenza fra setole',0,100,65],['inertia','Inerzia elastica',0,100,45],['flyWhite','Fly White longitudinale',0,100,65],['interaction','Interazione con pigmento',0,100,65],['rewet','Riattivazione strato secco',0,100,0]];
 const pigmentDefs=[['wetness','Diluizione / acqua',0,100,17],['viscosity','Viscosità',0,100,62],['concentration','Concentrazione',0,100,87],['opacity','Potere coprente',0,100,85],['granulation','Granulazione',0,100,72],['adhesion','Adesione',0,100,65],['feed','Migrazione interna',0,100,35]];
 const paperDefs=[['roughness','Rugosità',0,100,65],['grain','Scala grana',1,100,42],['friction','Attrito',0,100,62],['porosity','Porosità',0,100,58],['absorb','Assorbenza',0,100,61],['moisture','Umidità iniziale',0,100,0],['fiberResistance','Resistenza fibre',0,100,72],['fiberDirection','Orientamento fibre',0,180,35,'°'],['fiberCoherence','Allineamento fibre',0,100,65]];
 
@@ -33,8 +33,67 @@ function migrate(s,step){const b=s.b; // transfer only, never create mass
 
 const srgb=x=>x<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4);const lut=Array.from({length:4097},(_,i)=>{let x=i/4096;return Math.round(255*(x<=.0031308?12.92*x:1.055*Math.pow(x,1/2.4)-.055))});const base=[srgb(244/255),srgb(238/255),srgb(222/255)];const rgb=c=>[1,3,5].map(i=>srgb(parseInt(c.slice(i,i+2),16)/255));
 
-function startStroke(b,p,seed,x,y,pressure){let B={...b};for(const d of [...brushDefs,...pigmentDefs])if(d[0]!=='size')B[d[0]]/=100;let P={...p};for(const d of paperDefs)P[d[0]]/=100;let bristles=Array.from({length:97},(_,i)=>.35+.65*hash(i,0,seed));let s={b:B,p:P,recipe:{...b,color:loadedColor||b.color},initialState:{tip:Array.from(reservoirs),surface:Array.from(surface),internal:Array.from(internal),tipInitial:Array.from(tipInitial),retired:Array.from(retired)},paperRecipe:{...p},seed,x,y,rawX:x,rawY:y,vx:0,vy:0,angle:0,dist:0,lastPressure:pressure,bristles,points:[{x,y,pressure}],startMass:brushMass(),startPaper:0,used:0,trace:[],tension:new Float32Array(BUNDLES),offset:new Float32Array(BUNDLES),lateral:new Float32Array(BUNDLES),pulse:new Float32Array(BUNDLES),locked:new Uint8Array(BUNDLES),colors:rgb(loadedColor||b.color),dirty:null,drag:0,first:true};tracePoint(s);return s}
-function stamp(s,x,y,angle,pr,velocity,step){let b=s.b,p=s.p, water=b.wetness, stiff=b.stiffness, isFlat=b.type==='flat',isTransfer=b.type==='transfer',isGraph=b.type==='graphite',isWash=b.type==='wash';migrate(s,step);if(retired.every((v,k)=>v||reservoirs[k]<=0)){tracePoint(s,0,step);return;}
+function startStroke(b,p,seed,x,y,pressure){let B={...b};for(const d of [...brushDefs,...pigmentDefs])if(d[0]!=='size')B[d[0]]=(B[d[0]]??d[4])/100;let P={...p};for(const d of paperDefs)P[d[0]]/=100;let bristles=Array.from({length:97},(_,i)=>.35+.65*hash(i,0,seed));let s={b:B,p:P,recipe:{...b,color:loadedColor||b.color},initialState:{tip:Array.from(reservoirs),surface:Array.from(surface),internal:Array.from(internal),tipInitial:Array.from(tipInitial),retired:Array.from(retired)},paperRecipe:{...p},seed,x,y,rawX:x,rawY:y,vx:0,vy:0,angle:0,dist:0,lastPressure:pressure,bristles,points:[{x,y,pressure}],startMass:brushMass(),startPaper:0,used:0,trace:[],tension:new Float32Array(BUNDLES),offset:new Float32Array(BUNDLES),lateral:new Float32Array(BUNDLES),pulse:new Float32Array(BUNDLES),locked:new Uint8Array(BUNDLES),colors:rgb(loadedColor||b.color),dirty:null,drag:0,first:true};tracePoint(s);return s}
+
+// Reactive tools: local conservative pickup/transport. Fixed layers are an optical
+// composite, so lifting the fixed component is an effective-layer approximation.
+function reactiveStamp(s,x,y,angle,pr,step){
+ const b=s.b,p=s.p,kind=b.type, scrape=kind==='scraper', strength=b.interaction;
+ const radius=Math.max(1,b.size*.5*(.35+.65*Math.sqrt(pr)))*Q;
+ const ca=Math.cos(angle),sa=Math.sin(angle),cx=x*Q,cy=y*Q;
+ const reach=Math.ceil(radius*1.35+2), x0=Math.max(0,Math.floor(cx-reach)),y0=Math.max(0,Math.floor(cy-reach)),x1=Math.min(W,Math.ceil(cx+reach)),y1=Math.min(H,Math.ceil(cy+reach));
+ const dx=ca*Math.min(radius*.28,Math.max(1,step*Q*1.8)),dy=sa*Math.min(radius*.28,Math.max(1,step*Q*1.8));
+ let packets=[],removed=0,moved=0;
+ let rate=1-Math.exp(-strength*pr*step/Math.max(1,b.size*.15)*(scrape?2.2:1.35));
+ for(let yy=y0;yy<y1;yy++)for(let xx=x0;xx<x1;xx++){
+  let u=(xx+.5-cx)*ca+(yy+.5-cy)*sa,v=-(xx+.5-cx)*sa+(yy+.5-cy)*ca;
+  let rr=scrape?Math.max(Math.abs(u)/(radius*.42),Math.abs(v)/radius):Math.hypot(u/(radius*.8),v/radius);
+  if(rr>=1)continue;
+  let i=yy*W+xx,texture=noise(xx,yy,Math.max(1.2,Q*3.1),s.seed+901),contact=smooth(clamp((1-rr)*5))*mix(1,.24+1.15*height[i],p.roughness)*mix(1,.24+1.3*texture,scrape?.8:.38);
+  let f=clamp(rate*contact), old=mobile[i], fixed=Math.max(0,mass[i]-old),wetness=clamp(wet[i]+b.wetness);
+  if(!scrape && b.wetness>0){wet[i]=clamp(wet[i]+f*b.wetness*(1-.6*p.absorb));}
+  if(mass[i]<=1e-14)continue;
+  let q=old*f*(scrape?1:.35+.65*wetness), lift=fixed*f*(scrape?1:b.rewet*wetness*.72);
+  if(q+lift<=1e-14)continue;
+  let packet=[0,0,0,0,0],j=i*5,k=i*3;
+  if(q>0){let a=q/old;for(let c=0;c<5;c++){packet[c]=moments[j+c]*a;moments[j+c]-=packet[c];}mobile[i]-=q;mobileTotal-=q;}
+  if(lift>0){let keep=clamp(1-lift/fixed);for(let c=0;c<3;c++){
+    let t=clamp(trans[k+c]), a=add[k+c], effective=(1-t)>1e-8?clamp(a/(1-t)):1;
+    // Transparent absorptive material has little additive component; use its
+    // effective reflectance as the color of lifted material.
+    let col=clamp(a+t);packet[c]+=lift*col;
+    let nt=keep===0?1:Math.pow(Math.max(1e-30,t),keep);
+    trans[k+c]=nt;add[k+c]=effective*(1-nt);
+   }packet[3]+=lift*.65;packet[4]+=lift*.75;
+  }
+  let amount=q+lift;mass[i]-=amount;
+  if(scrape){removed+=amount;continue;}
+  packets.push([xx,yy,amount,...packet]);moved+=amount;
+ }
+ // Directional redistribution: a separate read/extract pass avoids feedback
+ // from newly deposited pigment inside the same stamp. Bilinear splat.
+ if(!scrape){for(const [xx,yy,amount,...packet] of packets){
+  let tx=clamp(xx+dx,0,W-1),ty=clamp(yy+dy,0,H-1),ix=Math.floor(tx),iy=Math.floor(ty),fx=tx-ix,fy=ty-iy;
+  for(const [a,c,w] of [[ix,iy,(1-fx)*(1-fy)],[Math.min(W-1,ix+1),iy,fx*(1-fy)],[ix,Math.min(H-1,iy+1),(1-fx)*fy],[Math.min(W-1,ix+1),Math.min(H-1,iy+1),fx*fy]]){
+   if(w<=0)continue;let i=c*W+a,j=i*5,m=amount*w;mass[i]+=m;mobile[i]+=m;mobileTotal+=m;for(let k=0;k<5;k++)moments[j+k]+=packet[k]*w;wet[i]=clamp(wet[i]+b.wetness*w*.025);
+  }
+ }}
+ let pad=Math.ceil(Math.max(Math.abs(dx),Math.abs(dy)))+2,rect=[Math.max(0,x0-pad),Math.max(0,y0-pad),Math.min(W,x1+pad),Math.min(H,y1+pad)];
+ if(!scrape&&(moved>0||b.wetness>0))touchBounds(...rect);
+ s.dirty=s.dirty?[Math.min(s.dirty[0],rect[0]),Math.min(s.dirty[1],rect[1]),Math.max(s.dirty[2],rect[2]),Math.max(s.dirty[3],rect[3])]:rect;
+ s.removed=(s.removed||0)+removed;s.moved=(s.moved||0)+moved;
+}
+
+function stamp(s,x,y,angle,pr,velocity,step){
+ let kind=s.b.type;
+ if(['mix','smudge','scraper'].includes(kind)){
+  reactiveStamp(s,x,y,angle,pr,step);
+  if(kind!=='mix'){tracePoint(s,0,step);return;}
+  s.b.type='round';try{paintStamp(s,x,y,angle,pr,velocity,step);}finally{s.b.type=kind;}return;
+ }
+ paintStamp(s,x,y,angle,pr,velocity,step);
+}
+function paintStamp(s,x,y,angle,pr,velocity,step){let b=s.b,p=s.p, water=b.wetness, stiff=b.stiffness, isFlat=b.type==='flat',isTransfer=b.type==='transfer',isGraph=b.type==='graphite',isWash=b.type==='wash';migrate(s,step);if(retired.every((v,k)=>v||reservoirs[k]<=0)){tracePoint(s,0,step);return;}
  let centerX=clamp(Math.floor(x*Q),0,W-1),centerY=clamp(Math.floor(y*Q),0,H-1),h0=height[(compareMode?centerY%(230*Q):centerY)*W+centerX];let drag=clamp(p.friction*(.25+.75*pr)*(.6+.4*b.viscosity)*(1-.55*water)+p.roughness*stiff*.24);s.drag=drag;
  let tipFraction=clamp(sum(reservoirs)/Math.max(1e-12,sum(tipInitial)));let flutter=(.82+.18*Math.sqrt(tipFraction))*(1+.07*(h0-.5)*p.roughness);let radius=Math.max(1,b.size*.5*(.31+.69*Math.sqrt(pr))*(.73+.45*b.spread)*flutter);if(isGraph)radius*=.57;
  let length=radius*(isFlat?.32:isTransfer?.67:isWash?.63:.60)*(1+.4*b.tilt);let spread=water*(.6+.4*p.porosity)*(1-.45*p.absorb)*radius*.16;let ca=Math.cos(angle),sa=Math.sin(angle);let rr=Math.ceil(radius+length+spread+radius*.65+2);let x0=Math.max(0,Math.floor((x-rr)*Q)),x1=Math.min(W,Math.ceil((x+rr)*Q)),y0=Math.max(0,Math.floor((y-rr)*Q)),y1=Math.min(H,Math.ceil((y+rr)*Q));let used=0;const strength=b.stickSlip*(isFlat||isGraph?1:isTransfer?.30:.12)*(1-water)*(.3+.7*stiff);const usedBy=new Float64Array(BUNDLES);const availability=reservoirs.map((v,k)=>retired[k]?0:Math.sqrt(clamp(v/Math.max(1e-12,tipInitial[k]))));

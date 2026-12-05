@@ -1,0 +1,39 @@
+{
+  "a": {
+    "added": 11425.968867517637,
+    "removed": 0,
+    "moved": 0,
+    "mass": 11425.968867517688,
+    "mobile": 10746.12371990033
+  },
+  "m": {
+    "added": 3417.473019581191,
+    "removed": 0,
+    "moved": 6688.783368305182,
+    "mass": 14843.441887098892,
+    "mobile": 12777.690977468472
+  },
+  "s": {
+    "added": 0,
+    "removed": 0,
+    "moved": 6435.4570323115995,
+    "mass": 14843.441887098823,
+    "mobile": 12777.690977468295
+  },
+  "z": {
+    "added": 0,
+    "removed": 2228.0649507001417,
+    "moved": 0,
+    "mass": 12615.376936398668,
+    "mobile": 0
+  },
+  "replay_identical": true,
+  "page_errors": [],
+  "legacy_replay": true,
+  "quick_tools": true,
+  "preset_import": true,
+  "demo": true,
+  "tile_identical_64_128": true,
+  "tile_test_width": 250,
+  "tile_mass_error": 1.3642420526593924e-12
+}
