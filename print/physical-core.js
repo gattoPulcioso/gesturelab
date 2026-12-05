@@ -1,0 +1,132 @@
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), mix=(a,b,t)=>a+(b-a)*t, smooth=t=>t*t*(3-2*t);
+function hash(x,y,s){let n=Math.imul(x+12345,374761393)^Math.imul(y+6789,668265263)^Math.imul(s,1274126177);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295}
+function noise(x,y,scale,s){x/=scale;y/=scale;let ix=Math.floor(x),iy=Math.floor(y),u=smooth(x-ix),v=smooth(y-iy);return mix(mix(hash(ix,iy,s),hash(ix+1,iy,s),u),mix(hash(ix,iy+1,s),hash(ix+1,iy+1,s),u),v)}
+const brushDefs=[['size','Larghezza',2,180,76,'px'],['pressure','Pressione',1,100,55],['stiffness','Rigidità setole',0,100,58],['spread','Apertura setole',0,100,55],['tilt','Inclinazione',0,100,35],['speed','Velocità nominale',1,100,45],['load','Carica iniziale',1,100,78],['depletion','Esaurimento',0,100,48],['reserve','Riserva addizionale',0,100,0],['edgeSharpness','Nitidezza bordo',0,100,0],['stickSlip','Stick-slip',0,100,75],['bundleVariance','Differenza fra setole',0,100,65],['inertia','Inerzia elastica',0,100,45],['flyWhite','Fly White longitudinale',0,100,65]];
+const pigmentDefs=[['wetness','Diluizione / acqua',0,100,17],['viscosity','Viscosità',0,100,62],['concentration','Concentrazione',0,100,87],['opacity','Potere coprente',0,100,85],['granulation','Granulazione',0,100,72],['adhesion','Adesione',0,100,65],['feed','Migrazione interna',0,100,35]];
+const paperDefs=[['roughness','Rugosità',0,100,65],['grain','Scala grana',1,100,42],['friction','Attrito',0,100,62],['porosity','Porosità',0,100,58],['absorb','Assorbenza',0,100,61],['moisture','Umidità iniziale',0,100,0],['fiberResistance','Resistenza fibre',0,100,72],['fiberDirection','Orientamento fibre',0,180,35,'°'],['fiberCoherence','Allineamento fibre',0,100,65]];
+
+function opticalDeposit(i,m,r,g,b,op){if(m<=0)return;let j=i*3,a=1-Math.exp(-m*op*10);for(let c=0;c<3;c++){let col=c===0?r:c===1?g:b;let t=Math.exp(-m*(1-op)*(-Math.log(Math.max(.008,col)))*2.1)*(1-a);trans[j+c]*=t;add[j+c]=add[j+c]*t+col*a;}}
+function putPigment(i,m,col,op,mobility){let moving=m*mobility, fixed=m-moving;opticalDeposit(i,fixed,col[0],col[1],col[2],op);if(moving>0){mobile[i]+=moving;mobileTotal+=moving;let j=i*5;for(let c=0;c<3;c++)moments[j+c]+=moving*col[c];moments[j+3]+=moving*op;moments[j+4]+=moving*mobility;}}
+function transferPigment(a,b,q){let old=mobile[a];if(q<=0||old<=0)return; q=Math.min(old,q);let f=q/old, j=a*5,k=b*5;for(let c=0;c<5;c++){let v=moments[j+c]*f;moments[j+c]-=v;moments[k+c]+=v;}mobile[a]-=q;mobile[b]+=q;mass[a]-=q;mass[b]+=q;}
+function fixPigment(i,q){let m=mobile[i];if(m<=0||q<=0)return;q=Math.min(q,m);let j=i*5;opticalDeposit(i,q,moments[j]/m,moments[j+1]/m,moments[j+2]/m,clamp(moments[j+3]/m));let f=1-q/m;for(let c=0;c<5;c++)moments[j+c]*=f;mobile[i]-=q;mobileTotal-=q;}
+
+const pools=()=>[sum(reservoirs),sum(surface),sum(internal)];
+const brushMass=()=>pools().reduce((a,b)=>a+b,0);
+function recharge(value=Number($('load').value)/100,seed=Number($('gestureSeed').value)||17,variance=Number($('bundleVariance').value)/100,recipe=brush()){
+ const size=recipe.size,dep=recipe.depletion/100,water=recipe.wetness/100;
+ // Absolute capacity per group, fixed until an explicit reload. No dependency on current friction.
+ const capacity=Q*Q*(1+.07*(recipe.reserve||0))*Math.max(10,size*size)*(.18+1.65*Math.pow(1-dep,2))/BUNDLES;
+ const accessible=.55+.23*water;
+ for(let k=0;k<BUNDLES;k++){let m=capacity*clamp(value*(1+variance*.65*(2*hash(k,93,seed)-1)));initial[k]=m;reservoirs[k]=m*accessible;tipInitial[k]=reservoirs[k];surface[k]=m*(1-accessible)*.6;internal[k]=m-reservoirs[k]-surface[k];retired[k]=0;}
+ loadedColor=recipe.color;chargeInitial=sum(initial);syncCharge();releaseTotal=0;
+}
+function syncCharge(){charge=chargeInitial>0?clamp(brushMass()/chargeInitial):0}
+function migrate(s,step){const b=s.b; // transfer only, never create mass
+ const mobility=b.feed*b.wetness*b.wetness*(1-.92*b.viscosity);
+ if(mobility<=0)return;
+ for(let k=0;k<BUNDLES;k++){
+  let q=internal[k]*(1-Math.exp(-mobility*step*.045));internal[k]-=q;surface[k]+=q;
+  q=Math.min(surface[k]*(1-Math.exp(-mobility*step*.085)),Math.max(0,tipInitial[k]-reservoirs[k]));surface[k]-=q;reservoirs[k]+=q;
+  if(retired[k]&&reservoirs[k]>Math.max(.000001,tipInitial[k]*.055))retired[k]=0;
+ }
+}
+
+const srgb=x=>x<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4);const lut=Array.from({length:4097},(_,i)=>{let x=i/4096;return Math.round(255*(x<=.0031308?12.92*x:1.055*Math.pow(x,1/2.4)-.055))});const base=[srgb(244/255),srgb(238/255),srgb(222/255)];const rgb=c=>[1,3,5].map(i=>srgb(parseInt(c.slice(i,i+2),16)/255));
+
+function startStroke(b,p,seed,x,y,pressure){let B={...b};for(const d of [...brushDefs,...pigmentDefs])if(d[0]!=='size')B[d[0]]/=100;let P={...p};for(const d of paperDefs)P[d[0]]/=100;let bristles=Array.from({length:97},(_,i)=>.35+.65*hash(i,0,seed));let s={b:B,p:P,recipe:{...b,color:loadedColor||b.color},initialState:{tip:Array.from(reservoirs),surface:Array.from(surface),internal:Array.from(internal),tipInitial:Array.from(tipInitial),retired:Array.from(retired)},paperRecipe:{...p},seed,x,y,rawX:x,rawY:y,vx:0,vy:0,angle:0,dist:0,lastPressure:pressure,bristles,points:[{x,y,pressure}],startMass:brushMass(),startPaper:0,used:0,trace:[],tension:new Float32Array(BUNDLES),offset:new Float32Array(BUNDLES),lateral:new Float32Array(BUNDLES),pulse:new Float32Array(BUNDLES),locked:new Uint8Array(BUNDLES),colors:rgb(loadedColor||b.color),dirty:null,drag:0,first:true};tracePoint(s);return s}
+function stamp(s,x,y,angle,pr,velocity,step){let b=s.b,p=s.p, water=b.wetness, stiff=b.stiffness, isFlat=b.type==='flat',isTransfer=b.type==='transfer',isGraph=b.type==='graphite',isWash=b.type==='wash';migrate(s,step);if(retired.every((v,k)=>v||reservoirs[k]<=0)){tracePoint(s,0,step);return;}
+ let centerX=clamp(Math.floor(x*Q),0,W-1),centerY=clamp(Math.floor(y*Q),0,H-1),h0=height[(compareMode?centerY%(230*Q):centerY)*W+centerX];let drag=clamp(p.friction*(.25+.75*pr)*(.6+.4*b.viscosity)*(1-.55*water)+p.roughness*stiff*.24);s.drag=drag;
+ let tipFraction=clamp(sum(reservoirs)/Math.max(1e-12,sum(tipInitial)));let flutter=(.82+.18*Math.sqrt(tipFraction))*(1+.07*(h0-.5)*p.roughness);let radius=Math.max(1,b.size*.5*(.31+.69*Math.sqrt(pr))*(.73+.45*b.spread)*flutter);if(isGraph)radius*=.57;
+ let length=radius*(isFlat?.32:isTransfer?.67:isWash?.63:.60)*(1+.4*b.tilt);let spread=water*(.6+.4*p.porosity)*(1-.45*p.absorb)*radius*.16;let ca=Math.cos(angle),sa=Math.sin(angle);let rr=Math.ceil(radius+length+spread+radius*.65+2);let x0=Math.max(0,Math.floor((x-rr)*Q)),x1=Math.min(W,Math.ceil((x+rr)*Q)),y0=Math.max(0,Math.floor((y-rr)*Q)),y1=Math.min(H,Math.ceil((y+rr)*Q));let used=0;const strength=b.stickSlip*(isFlat||isGraph?1:isTransfer?.30:.12)*(1-water)*(.3+.7*stiff);const usedBy=new Float64Array(BUNDLES);const availability=reservoirs.map((v,k)=>retired[k]?0:Math.sqrt(clamp(v/Math.max(1e-12,tipInitial[k]))));
+ // Each bundle is a spring-slider with a local static threshold and a lower kinetic threshold.
+ let localDrag=0;for(let k=0;k<BUNDLES;k++){let q=k/48-1;let bx=clamp(Math.round(Q*(x-sa*q*radius-ca*s.offset[k])),0,W-1),by=clamp(Math.round(Q*(y+ca*q*radius-sa*s.offset[k])),0,H-1);let pi=(compareMode?by%(230*Q):by)*W+bx;let fiber=fiberStrength[pi]*p.fiberResistance;let crossing=Math.abs(Math.sin(angle-fiberAngle[pi]));let resistance=clamp(fiber*(.28+.72*crossing)*(.25+.75*p.friction)*(.35+.65*pr)*(1-.65*water));localDrag+=resistance;let limit=(.7+radius*.17)*strength*(.12+2.7*resistance)*(.72+.56*s.bristles[k]);let kinetic=limit*(.25+.28*(1-stiff));s.pulse[k]*=Math.exp(-step/Math.max(1,radius*.14));
+ if(strength<.001){s.tension[k]=s.offset[k]=s.lateral[k]=s.pulse[k]=0;s.locked[k]=0;continue}
+ let tension=s.tension[k]+step*strength*(.25+.75*resistance);if(tension>=limit){if(s.locked[k]&&limit>.16&&tension-kinetic>.12){releaseTotal++;s.pulse[k]=clamp((tension-kinetic)/Math.max(.7,radius*.13));}s.tension[k]=kinetic;s.locked[k]=0;}else{s.tension[k]=tension;s.locked[k]=1;}
+ s.offset[k]=s.tension[k];let side=Math.sin(2*(fiberAngle[pi]-angle));s.lateral[k]=mix(s.lateral[k],side*s.tension[k]*.60,.40);}
+ s.drag=clamp(drag+strength*localDrag/BUNDLES*.4);
+ let actualWet=water*(.65+.35*charge);let flow=step/Math.max(3,2*length)*(.48+.92*pr)*(.45+.75*b.adhesion)*(1-.46*velocity)*(1+.28*drag);let color=s.colors, op=b.opacity;
+ function footprint(pass,scaleBy){
+ for(let yy=y0;yy<y1;yy++)for(let xx=x0;xx<x1;xx++){let i=yy*W+xx,dx=(xx+.5)/Q-x,dy=(yy+.5)/Q-y;let along=(dx*ca+dy*sa)/Math.max(1,length),cross=(-dx*sa+dy*ca)/radius;let lane=clamp((cross+1)*48,0,96), base=Math.floor(lane), f=lane-base, g=1-f;
+ let k0=clamp(base-1,0,96),k1=base,k2=clamp(base+1,0,96),k3=clamp(base+2,0,96);
+ let w0=g*g*g/6,w1=(4-6*f*f+3*f*f*f)/6,w2=(4-6*g*g+3*g*g*g)/6,w3=f*f*f/6;
+ let interp=a=>w0*a[k0]+w1*a[k1]+w2*a[k2]+w3*a[k3];
+ along+=interp(s.offset)/Math.max(1,length);cross-=interp(s.lateral)/radius;let edgeNoise=(noise(xx,compareMode?yy%(230*Q):yy,7*Q,s.seed+89)-.5)*(.10+.35*p.roughness*(1-water));let shape=isFlat?Math.pow(Math.abs(along),4)+Math.pow(Math.abs(cross),6):along*along+cross*cross;if(isTransfer)shape+=.52*(noise(xx,yy,13*Q,s.seed+29)-.5);shape+=edgeNoise;let fringe=actualWet*(1-p.absorb*.6)*(.11+.35*wet[i]);if(shape>1+fringe)continue;let envelope=clamp((1+fringe-shape)/(.19*(1-.70*b.edgeSharpness)+fringe));let pi=compareMode?(yy%(230*Q))*W+xx:i;let h=height[pi],po=pores[pi],localWet=clamp(wet[i]+p.moisture*(1-wet[i]));let effectiveWater=clamp(actualWet+localWet*.48);let micro=hash(xx,compareMode?yy%(230*Q):yy,p.seed+401);let contactHeight=.68*h+.32*micro;let relief=(contactHeight-.5)*p.roughness;let threshold=.56-.70*pr-.32*effectiveWater+.18*stiff+.11*velocity;let contact=smooth(clamp((.52+relief-threshold)/( .19+.20*(1-stiff))));contact=mix(1,contact,clamp(p.roughness*(1.12-.72*effectiveWater)));let dry=clamp((1-effectiveWater)*stiff*(.4+.6*p.roughness));let ridge=(contactHeight-.5)*(.7+.6*p.roughness)+.26*fiberStrength[pi]*p.fiberResistance;
+ function laneContact(k){if(!(isFlat||isGraph))return 1;let track=s.bristles[k],streak=.50+.5*track,channel=smooth(clamp((track-.35)/.65));track=clamp(streak*mix(1,.08+.92*channel,b.flyWhite*(1-effectiveWater)));let gate=smooth(clamp((ridge+.68*pr-.22-.11*velocity+.11*s.pulse[k])/(.17+.15*(1-stiff))));return mix(track,1,effectiveWater*.82+pr*.13)*mix(1,gate,dry*.84)*clamp(1-strength*.60*s.locked[k]+1.2*strength*s.pulse[k],0,1.5);}if(isTransfer){let blot=noise(xx,compareMode?yy%(230*Q):yy,18*Q,s.seed+23)*.7+noise(xx,compareMode?yy%(230*Q):yy,4*Q,s.seed+46)*.3;contact*=smooth(clamp((blot-.25+.30*pr)*2.1))}
+ let grain=clamp(1+b.granulation*(effectiveWater*(.5-h)*1.8+(1-effectiveWater)*(h-.5)*1.35+(po-.5)*.8),.25,1.8);let uptake=(.60+.56*p.absorb*(.45+.55*po))*(1-.18*localWet);let baseDeposit=flow*b.concentration*(.85-.24*water)*contact*grain*uptake*envelope;
+ function request(k,w){if(w<=0||retired[k])return;let deposited=baseDeposit*w*availability[k]*laneContact(k);if(deposited<=0)return;if(pass===0){usedBy[k]+=deposited;return}deposited*=scaleBy[k];if(deposited<=0)return;usedBy[k]+=deposited;let mobility=clamp((water-.12)/.76)*(1-.85*b.viscosity);if(compareMode)mobility=0;putPigment(i,deposited,color,op,mobility);mass[i]+=deposited;wet[i]=clamp(wet[i]+flow*actualWet*envelope*w*(.24+.55*po)*(1-.62*p.absorb));used+=deposited;}
+ request(k0,w0);request(k1,w1);request(k2,w2);request(k3,w3);
+ }
+ }
+ footprint(0,null);const scaleBy=usedBy.map((requested,k)=>requested>0?Math.min(1,reservoirs[k]/requested):0);usedBy.fill(0);footprint(1,scaleBy);
+ for(let k=0;k<BUNDLES;k++){reservoirs[k]=Math.max(0,reservoirs[k]-usedBy[k]);if(reservoirs[k]<=Math.max(1e-8,tipInitial[k]*.012))retired[k]=1;}if(used>0&&water>.12&&!compareMode)touchBounds(x0,y0,x1,y1);syncCharge();tracePoint(s,used,step);s.dirty=s.dirty?[Math.min(s.dirty[0],x0),Math.min(s.dirty[1],y0),Math.max(s.dirty[2],x1),Math.max(s.dirty[3],y1)]:[x0,y0,x1,y1];
+}
+function moveStroke(s,x,y,pr,vel){let dx=x-s.rawX,dy=y-s.rawY;let d=Math.hypot(dx,dy);if(d<.1)return;s.points.push({x,y,pressure:pr,velocity:vel});let targetAngle=Math.atan2(dy,dx);if(s.first){s.angle=targetAngle;s.first=false}let oldP=s.lastPressure,rx=s.rawX,ry=s.rawY;let n=Math.max(1,Math.ceil(d/Math.max(1.5,Math.min(3,s.b.size*.065))));
+ // Critically damped mass-spring update using a distance-based virtual time step.
+ let tau=.6+7*s.b.inertia*(.45+.55*vel)*(1+.35*s.p.friction);let omega=1/tau;
+ for(let k=1;k<=n;k++){let t=k/n,tx=mix(rx,x,t),ty=mix(ry,y,t),dt=d/n,e=Math.exp(-omega*dt),ox=s.x,oy=s.y;let ax=s.x-tx,bx=s.vx+omega*ax,ay=s.y-ty,by=s.vy+omega*ay;s.x=tx+(ax+bx*dt)*e;s.y=ty+(ay+by*dt)*e;s.vx=(s.vx-omega*bx*dt)*e;s.vy=(s.vy-omega*by*dt)*e;let ds=Math.hypot(s.x-ox,s.y-oy);if(ds<1e-5)continue;s.dist+=ds;let turn=Math.atan2(Math.sin(targetAngle-s.angle),Math.cos(targetAngle-s.angle));s.angle+=turn*(1-Math.exp(-ds/5));stamp(s,s.x,s.y,s.angle,mix(oldP,pr,t),vel,ds);}
+ s.rawX=x;s.rawY=y;s.lastPressure=pr;
+}
+
+function evolveReference(steps=1){if(!bounds||compareMode)return;const sub=3,passes=steps*sub,dt=DT/sub;let [x0,y0,x1,y1]=bounds,pad=passes+2;x0=Math.max(0,x0-pad);y0=Math.max(0,y0-pad);x1=Math.min(W,x1+pad);y1=Math.min(H,y1+pad);const w=x1-x0,h=y1-y0,n=w*h;
+ const diff=+$('diffusion').value/100,edge=+$('edge').value/100,evap=+$('evap').value/100,ani=+$('anisotropy').value/100,settle=+$('settle').value/100,absorb=+$('absorb').value/100,adv=+$('advection').value/100,vort=+$('vortex').value/100,cap=+$('capillary').value/100,phase=activePaperSeed*.113;
+ let water=new Float64Array(n),m=new Float64Array(n),mom=new Float64Array(n*5),nw=new Float64Array(n),nm=new Float64Array(n),no=new Float64Array(n*5),fixed=new Float64Array(n),fm=new Float64Array(n*4),rel=new Float32Array(n),por=new Float32Array(n),theta=new Float32Array(n),channel=new Float32Array(n),gx=new Float32Array(n),gy=new Float32Array(n),cx=new Float32Array(n),cy=new Float32Array(n),sx=new Float32Array(n),sy=new Float32Array(n),vx=new Float32Array(n),vy=new Float32Array(n),old=0;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=(y+y0)*W+x+x0,j=y*w+x;water[j]=wet[i];m[j]=mobile[i];old+=m[j];for(let c=0;c<5;c++)mom[j*5+c]=moments[i*5+c];rel[j]=height[i];por[j]=pores[i];theta[j]=fiberAngle[i];channel[j]=clamp(.65*fiberStrength[i]+.35*pores[i]);cx[j]=Math.cos(theta[j]);cy[j]=Math.sin(theta[j]);}
+ function conduct(a,b,axis){let al=axis===0?.5*(cx[a]**2+cx[b]**2):.5*(cy[a]**2+cy[b]**2),ch=.5*(channel[a]+channel[b]);return (.32+.68*.5*(por[a]+por[b]))*(1-ani*.78+ani*1.25*al)*(1-.25*Math.abs(rel[a]-rel[b]))*mix(1,.18+1.65*ch*ch,cap);}
+ // Precompute static conductance and directional capillary drift; use the same midpoint velocity as GLSL.
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a=y*w+x;if(x+1<w){gx[a]=conduct(a,a+1,0);let t=.5*(theta[a]+theta[a+1]),fx=Math.cos(t),fy=Math.sin(t);sx[a]=.32*cap*fx*Math.sin(((x+x0+.5)*fx+(y+y0)*fy)*.037+phase);}if(y+1<h){gy[a]=conduct(a,a+w,1);let t=.5*(theta[a]+theta[a+w]),fx=Math.cos(t),fy=Math.sin(t);sy[a]=.32*cap*fy*Math.sin(((x+x0)*fx+(y+y0+.5)*fy)*.037+phase);}}
+ function face(a,b,g,speed){let wa=water[a],wb=water[b],ma=m[a],mb=m[b];if(wa+wb+ma+mb===0)return;let wf=diff*g*(wa-wb)*.22+.18*speed*(speed>0?wa:wb);wf=clamp(wf,-.21*Math.min(wb,Math.max(0,1-wa)),.21*Math.min(wa,Math.max(0,1-wb)));nw[a]-=wf;nw[b]+=wf;let am=ma>0?clamp(mom[a*5+4]/ma):0,bm=mb>0?clamp(mom[b*5+4]/mb):0;let transport=wf>=0?ma*am*wf/Math.max(wa,1e-5)*(1+edge*1.8*(1-wb)):mb*bm*wf/Math.max(wb,1e-5)*(1+edge*1.8*(1-wa));let dd=(ma-mb)*diff*g*.12*Math.min(1,Math.max(wa,wb)*3)*(ma>=mb?am:bm),mf=clamp(transport+dd,-.22*mb,.22*ma);if(!mf)return;nm[a]-=mf;nm[b]+=mf;let src=mf>0?a:b,r=mf/m[src];for(let c=0;c<5;c++){let q=mom[src*5+c]*r;no[a*5+c]-=q;no[b*5+c]+=q;}}
+ for(let pass=0;pass<passes;pass++){nw.set(water);nm.set(m);no.set(mom);let t=(simTime+pass*dt)*.35;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a=y*w+x,xx=x+x0,yy=y+y0;if(x+1<w&&(water[a]+water[a+1]+m[a]+m[a+1]>0)){let curl=.65*Math.cos(yy*.065+t+phase)*Math.sin((xx+.5)*.043-phase)+.35*Math.cos((xx+.5+yy)*.16-t);face(a,a+1,gx[a],adv*(vort*curl+sx[a]));}if(y+1<h&&(water[a]+water[a+w]+m[a]+m[a+w]>0)){let curl=-.43*Math.cos(xx*.043-phase)*Math.sin((yy+.5)*.065+t+phase)-.35*Math.cos((xx+yy+.5)*.16-t);face(a,a+w,gy[a],adv*(vort*curl+sy[a]));}}
+ for(let a=0;a<n;a++){let wa=nw[a],ma=nm[a];if(wa<=0&&ma<=0)continue;wa=Math.max(0,wa-evap*(.035+.14*absorb*(.3+.7*por[a])+.045*(1-Math.min(wa,1)))*dt);if(wa<.0001)wa=0;nw[a]=wa;if(ma>0){let rate=evap*(.015+.25*absorb*(.25+.75*por[a])+.28*settle*(1-rel[a]))*(1-Math.min(wa,1))*(1+edge*(1-Math.min(wa,1))),f=wa===0||ma<1e-10?1:1-Math.exp(-rate*dt);fixed[a]+=ma*f;nm[a]*=1-f;for(let c=0;c<5;c++){if(c<4)fm[a*4+c]+=no[a*5+c]*f;no[a*5+c]*=1-f;}}}
+ [water,nw]=[nw,water];[m,nm]=[nm,m];[mom,no]=[no,mom];}
+ let nx0=W,ny0=H,nx1=0,ny1=0,total=0,totalFixed=0;for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=(y+y0)*W+x+x0,a=y*w+x,f=fixed[a];mass[i]=Math.max(0,mass[i]-mobile[i])+m[a]+f;mobile[i]=m[a];total+=m[a];totalFixed+=f;wet[i]=water[a];for(let c=0;c<5;c++)moments[i*5+c]=mom[a*5+c];if(f>0)opticalDeposit(i,f,clamp(fm[a*4]/f),clamp(fm[a*4+1]/f),clamp(fm[a*4+2]/f),clamp(fm[a*4+3]/f));if(m[a]>0||wet[i]>0){nx0=Math.min(nx0,x+x0);ny0=Math.min(ny0,y+y0);nx1=Math.max(nx1,x+x0+1);ny1=Math.max(ny1,y+y0+1);}}
+ mobileTotal+=total-old;bounds=nx1>nx0?[nx0,ny0,nx1,ny1]:null;simTick+=steps;simTime+=steps*DT;if(!bounds)mobileTotal=0;lastGPUDrift=total+totalFixed-old;render();temporalStats();$('gpuInfo').textContent='CPU Flow Field · Δ massa '+lastGPUDrift.toExponential(2)+' u.m.'+(gpuFailure?' · GPU non disponibile':'');
+}
+
+
+function evolveGhost(steps=1){
+ if(!bounds||compareMode)return;
+ const spread=+$('ghostSpread').value/100, drift=+$('ghostDrift').value/100, bands=+$('ghostBands').value/100, angle=+$('ghostAngle').value*Math.PI/180, ca=Math.cos(angle),sa=Math.sin(angle), evap=+$('evap').value/100, absorb=+$('absorb').value/100;
+ const [bx0,by0,bx1,by1]=bounds, pad=Math.ceil(Q*steps*(8+3*drift))+2, x0=Math.max(0,bx0-pad), y0=Math.max(0,by0-pad), x1=Math.min(W,bx1+pad),y1=Math.min(H,by1+pad),w=x1-x0,h=y1-y0,n=w*h;
+ // Packed water, mass, five pigment moments. No RGB framebuffer feedback.
+ let a=new Float64Array(n*7), b=new Float64Array(n*7), old=0;
+ let lx=bx0-x0,ly=by0-y0,hx=bx1-x0,hy=by1-y0;
+ for(let y=ly;y<hy;y++)for(let x=lx;x<hx;x++){let i=(y+y0)*W+x+x0,j=(y*w+x)*7;a[j]=wet[i];a[j+1]=mobile[i];old+=mobile[i];for(let c=0;c<5;c++)a[j+2+c]=moments[i*5+c];}
+ function tap(x,y,j,weight){if(weight<=0)return;x=clamp(x,0,w-1);y=clamp(y,0,h-1);let ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy;
+  let k=(iy*w+ix)*7, kx=ix+1<w?k+7:k, ky=iy+1<h?k+w*7:k, kxy=iy+1<h?kx+w*7:kx;
+  let f00=weight*(1-fx)*(1-fy),f10=weight*fx*(1-fy),f01=weight*(1-fx)*fy,f11=weight*fx*fy;
+  for(let c=0;c<7;c++){let z=a[j+c];b[k+c]+=z*f00;b[kx+c]+=z*f10;b[ky+c]+=z*f01;b[kxy+c]+=z*f11;}}
+ let fixedSum=0;
+ for(let step=0;step<steps;step++){
+  b.fill(0);let t=simTime+step*DT;
+  for(let y=ly;y<hy;y++)for(let x=lx;x<hx;x++){
+   let j=(y*w+x)*7,wa=a[j],m=a[j+1];if(wa<=0&&m<=0)continue;
+   const yy=y+y0,xx=x+x0, i=yy*W+xx;
+   // Broad smooth variation of the directional flow creates lobes, not random holes.
+   let wave=.6*Math.sin(yy/Q*.045+xx/Q*.009-t*.13)+.4*Math.sin(yy/Q*.093-t*.21);
+   let hydration=clamp(wa*5), mobility=m>0?clamp(a[j+6]/m):1, activity=m>0?hydration*mobility:hydration;
+   let strength=spread*(.75+.25*pores[i])*activity;
+   let radius=Q*(1.1+5.0*strength), lateral=radius*(.68+.12*bands);
+   let dx=Q*ca*drift*activity*(.85+.85*bands*wave),dy=Q*sa*drift*activity*(.85+.85*bands*wave);
+   let ax=x+dx,ay=y+dy, q=.18*strength;
+   tap(ax,ay,j,1-4*q);tap(ax+ca*radius,ay+sa*radius,j,q);tap(ax-ca*radius,ay-sa*radius,j,q);tap(ax-sa*lateral,ay+ca*lateral,j,q);tap(ax+sa*lateral,ay-ca*lateral,j,q);
+  }
+  let ex=Math.max(0,lx-Math.ceil(10*Q)),ey=Math.max(0,ly-Math.ceil(10*Q)),fx=Math.min(w,hx+Math.ceil(10*Q)),fy=Math.min(h,hy+Math.ceil(10*Q));
+  // Conservative nearest-neighbour mixing removes directional lattice artefacts.
+  // Reflecting edges preserve the sum; smoothing applies to material only.
+  for(let y=ey;y<fy;y++)for(let x=ex;x<fx;x++){let j=(y*w+x)*7,l=x>0?j-7:j,r=x+1<w?j+7:j,u=y>0?j-w*7:j,d=y+1<h?j+w*7:j;let q=.16*spread;for(let c=0;c<7;c++)a[j+c]=(1-4*q)*b[j+c]+q*(b[l+c]+b[r+c]+b[u+c]+b[d+c]);}
+  [a,b]=[b,a];lx=w;ly=h;hx=0;hy=0;
+  for(let y=ey;y<fy;y++)for(let x=ex;x<fx;x++){
+   let j=(y*w+x)*7,wa=b[j],m=b[j+1];if(wa<=0&&m<=0)continue;let i=(y+y0)*W+x+x0;
+   wa=Math.max(0,wa-evap*(.018+.065*absorb)*DT);b[j]=wa<1e-8?0:wa;
+   if(m>0){let f=wa<=1e-8||m<1e-12?1:1-Math.exp(-evap*(.012+.085*absorb)*(1-.65*clamp(wa))*DT), q=m*f;
+    if(q>0){opticalDeposit(i,q,clamp(b[j+2]/m),clamp(b[j+3]/m),clamp(b[j+4]/m),clamp(b[j+5]/m));mass[i]+=q;fixedSum+=q;b[j+1]-=q;for(let c=2;c<7;c++)b[j+c]*=1-f;}}
+   if(b[j]>0||b[j+1]>0){lx=Math.min(lx,x);ly=Math.min(ly,y);hx=Math.max(hx,x+1);hy=Math.max(hy,y+1);}
+  }
+  [a,b]=[b,a];if(hx<=lx)break;
+ }
+ let total=0;for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=(y+y0)*W+x+x0,j=(y*w+x)*7;mass[i]=Math.max(0,mass[i]-mobile[i])+a[j+1];mobile[i]=a[j+1];total+=a[j+1];wet[i]=a[j];for(let c=0;c<5;c++)moments[i*5+c]=a[j+2+c];}
+ mobileTotal+=total-old;bounds=hx>lx?[lx+x0,ly+y0,hx+x0,hy+y0]:null;if(!bounds)mobileTotal=0;simTick+=steps;simTime+=steps*DT;lastGPUDrift=total+fixedSum-old;render();temporalStats();$('gpuInfo').textContent='CPU Ghost Bleed · Δ massa '+lastGPUDrift.toExponential(2)+' u.m.';
+}
+
+function waterStamp(x,y,r,amount){x*=Q;y*=Q;r*=Q;let x0=Math.max(0,Math.floor(x-r)),y0=Math.max(0,Math.floor(y-r)),x1=Math.min(W,Math.ceil(x+r+1)),y1=Math.min(H,Math.ceil(y+r+1));for(let yy=y0;yy<y1;yy++)for(let xx=x0;xx<x1;xx++){let i=yy*W+xx,q=Math.hypot(xx-x,yy-y)/r;if(q<1)wet[i]=clamp(wet[i]+amount*Math.pow(1-q*q,1.3)*(.5+.5*pores[i]));}touchBounds(x0,y0,x1,y1);render([x0,y0,x1,y1]);}
